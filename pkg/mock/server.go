@@ -272,6 +272,7 @@ func (s *Server) registerBotAPI(g *gin.RouterGroup) {
 
 	// Forum topics
 	g.POST("/createForumTopic", s.withBot(s.handlers.CreateForumTopic))
+	g.POST("/deleteForumTopic", s.withBot(s.handlers.DeleteForumTopic))
 
 	// Identity / webhook lifecycle
 	g.GET("/getMe", s.withBot(s.handlers.GetMe))

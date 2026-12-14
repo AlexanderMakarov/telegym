@@ -646,3 +646,28 @@ func (h *Handlers) CreateForumTopic(c *gin.Context, bot *botEntry) {
 	topic := bot.CreateForumTopic(chatID, name, iconColor, toString(body["icon_custom_emoji_id"]))
 	c.JSON(http.StatusOK, APIResponse{OK: true, Result: topic})
 }
+
+// DeleteForumTopic removes a forum topic by message_thread_id so debug-chat
+// tabs no longer list it (Bot API deleteForumTopic).
+func (h *Handlers) DeleteForumTopic(c *gin.Context, bot *botEntry) {
+	body, err := readBody(c)
+	if err != nil {
+		errResp(c, http.StatusBadRequest, "Bad Request: "+err.Error())
+		return
+	}
+	chatID := toInt64(body["chat_id"])
+	if chatID == 0 {
+		errResp(c, http.StatusBadRequest, "Bad Request: chat_id is required")
+		return
+	}
+	threadID := toInt(body["message_thread_id"])
+	if threadID == 0 {
+		errResp(c, http.StatusBadRequest, "Bad Request: message_thread_id is required")
+		return
+	}
+	if !bot.DeleteForumTopic(chatID, threadID) {
+		errResp(c, http.StatusBadRequest, "Bad Request: topic not found")
+		return
+	}
+	c.JSON(http.StatusOK, APIResponse{OK: true, Result: true})
+}

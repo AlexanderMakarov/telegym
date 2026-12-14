@@ -402,6 +402,50 @@ func (b *botEntry) ForumTopics(chatID int64) []ForumTopic {
 	return append([]ForumTopic(nil), b.topics[chatID]...)
 }
 
+// DeleteForumTopic removes the topic with message_thread_id from chatID and
+// drops stored messages that belong to that thread (including the
+// forum_topic_created service row). Returns false when the topic was absent.
+func (b *botEntry) DeleteForumTopic(chatID int64, messageThreadID int) bool {
+	b.topicsMu.Lock()
+	topics := b.topics[chatID]
+	kept := topics[:0]
+	found := false
+	for _, t := range topics {
+		if t.MessageThreadID == messageThreadID {
+			found = true
+			continue
+		}
+		kept = append(kept, t)
+	}
+	if found {
+		if len(kept) == 0 {
+			delete(b.topics, chatID)
+		} else {
+			b.topics[chatID] = kept
+		}
+	}
+	b.topicsMu.Unlock()
+	if !found {
+		return false
+	}
+
+	l := b.existingChat(chatID)
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := l.msgs[:0]
+	for _, m := range l.msgs {
+		if m.MessageThreadID == messageThreadID {
+			continue
+		}
+		out = append(out, m)
+	}
+	l.msgs = out
+	return true
+}
+
 // DeleteMessage removes every stored entry for chatID+messageID, including
 // earlier edit revisions, so the bubble disappears from /debug/chat.
 // Returns false when nothing matched (e.g. a user message or an entry

@@ -200,3 +200,45 @@ func TestDebugChatTopicLinksEscapeName(t *testing.T) {
 		t.Fatalf("poll URL must keep name and thread:\n%s", page)
 	}
 }
+
+func TestDeleteForumTopicRemovesTab(t *testing.T) {
+	const token = "741:topics"
+	srv := New(Config{Quiet: true})
+	first := createTestTopic(t, srv, token, `{"chat_id":42,"name":"Theory"}`)
+	second := createTestTopic(t, srv, token, `{"chat_id":42,"name":"Theory"}`)
+	if got := len(srv.Store().Bot(token).ForumTopics(42)); got != 2 {
+		t.Fatalf("topics before delete=%d want 2", got)
+	}
+
+	rec := doTopicsTestPOST(t, srv, "/bot"+token+"/deleteForumTopic",
+		fmt.Sprintf(`{"chat_id":42,"message_thread_id":%d}`, first.MessageThreadID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("deleteForumTopic status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	topics := srv.Store().Bot(token).ForumTopics(42)
+	if len(topics) != 1 || topics[0].MessageThreadID != second.MessageThreadID {
+		t.Fatalf("after delete want only second topic, got %+v", topics)
+	}
+
+	base := "/debug/chat/" + token + "/42/messages?name=ann"
+	html := topicsTestChatHTML(t, srv, base)
+	theoryTabs := 0
+	for _, name := range []string{"Theory"} {
+		_ = name
+	}
+	// Count only topic-tab anchors named Theory (ignore service-row links).
+	for _, part := range strings.Split(html, "topic-tab") {
+		if strings.Contains(part, ">Theory</a>") && strings.Contains(part, "thread=") {
+			theoryTabs++
+		}
+	}
+	if theoryTabs != 1 {
+		t.Fatalf("want one Theory tab after delete, got %d html=%s", theoryTabs, html)
+	}
+
+	missing := doTopicsTestPOST(t, srv, "/bot"+token+"/deleteForumTopic",
+		fmt.Sprintf(`{"chat_id":42,"message_thread_id":%d}`, first.MessageThreadID))
+	if missing.Code != http.StatusBadRequest {
+		t.Fatalf("second delete status=%d want 400 body=%s", missing.Code, missing.Body.String())
+	}
+}
