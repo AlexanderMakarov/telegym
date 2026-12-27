@@ -8,8 +8,9 @@
   <script>
     // Rich message <details> blocks: keep the open/closed state the user
     // chose instead of resetting it to the server's on every poll morph.
+    // Voice controls likewise keep their playing state.
     Idiomorph.defaults.callbacks.beforeAttributeUpdated = (attr, node) =>
-      !(attr === 'open' && node.tagName === 'DETAILS');
+      !(attr === 'open' && node.tagName === 'DETAILS') && attr !== 'data-voice-playing';
   </script>
   <style>
     * { box-sizing: border-box; }
@@ -77,7 +78,22 @@
     .rich-button-row { display: flex; gap: 0.3rem; margin: 0.3rem 0; }
     .msg img { max-width: 100%; border-radius: 4px; margin-top: 0.3rem; }
     .msg img.msg-photo { display: block; max-height: 360px; }
-    .msg audio.msg-voice { display: block; max-width: 100%; margin: 0.2rem 0 0.4rem; }
+    /* Telegram-style voice control: round play button, waveform, duration. */
+    .msg-voice { display: flex; align-items: center; gap: 0.5rem; width: 13rem; max-width: 100%; margin: 0.35rem 0; white-space: normal; }
+    .msg-voice audio { display: none; }
+    .msg-voice-play { position: relative; flex: none; width: 2.4rem; height: 2.4rem; padding: 0; border: none; border-radius: 50%; background: #3390ec; cursor: pointer; }
+    .msg-voice-play:hover { background: #2a7fd6; }
+    .msg-voice-play::before { content: ""; position: absolute; top: 50%; left: 54%; transform: translate(-50%, -50%); border-style: solid; border-width: 0.45rem 0 0.45rem 0.75rem; border-color: transparent transparent transparent #fff; }
+    .msg-voice[data-voice-playing] .msg-voice-play::before { left: 50%; width: 0.7rem; height: 0.85rem; border-width: 0 0.22rem; border-color: #fff; }
+    .msg-voice-wave { display: flex; flex: 1; align-items: center; gap: 2px; height: 1.4rem; min-width: 0; overflow: hidden; }
+    .msg-voice-wave i { flex: 1; min-width: 2px; height: 40%; border-radius: 1px; background: #3390ec; opacity: 0.55; }
+    .msg-voice[data-voice-playing] .msg-voice-wave i { opacity: 1; }
+    .msg-voice-wave i:nth-child(3n+1) { height: 70%; }
+    .msg-voice-wave i:nth-child(4n+2) { height: 100%; }
+    .msg-voice-wave i:nth-child(5n+3) { height: 55%; }
+    .msg-voice-wave i:nth-child(7n) { height: 25%; }
+    .msg-voice-wave i:nth-child(-n+2), .msg-voice-wave i:nth-last-child(-n+2) { height: 20%; }
+    .msg-voice-duration { flex: none; font-size: 0.75rem; color: #8a8f98; font-variant-numeric: tabular-nums; }
     .kbd { display: flex; flex-direction: column; gap: 0.3rem; margin-top: 0.4rem; }
     .kbd-row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
     /* Default look (no InlineKeyboardButton.style field) -- neutral gray. */
@@ -223,6 +239,27 @@
         without.unshift(row);
         localStorage.setItem(KEY, JSON.stringify(without.slice(0, 20)));
       } catch (_) { /* private mode / quota — skip silently */ }
+    })();
+  </script>
+
+  <script id="voice-control">
+    // Delegated on #messages, so voice controls keep working after htmx
+    // swaps the messages. Media events do not bubble, hence capture.
+    (function () {
+      document.getElementById('messages').addEventListener('click', e => {
+        const btn = e.target.closest('.msg-voice-play');
+        if (!btn) return;
+        const audio = btn.closest('.msg-voice').querySelector('audio');
+        if (audio.paused) audio.play().catch(() => {});
+        else audio.pause();
+      });
+      const mark = e => {
+        const control = e.target.closest && e.target.closest('.msg-voice');
+        if (control) control.toggleAttribute('data-voice-playing', !e.target.paused);
+      };
+      for (const type of ['play', 'pause', 'ended']) {
+        document.getElementById('messages').addEventListener(type, mark, true);
+      }
     })();
   </script>
 

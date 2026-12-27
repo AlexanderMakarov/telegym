@@ -15,7 +15,8 @@ import (
 
 // RichMessage is Message.rich_message. Blocks are kept as the JSON the
 // bot sent; the mock does not parse html/markdown input into blocks, so
-// messages sent that way come back with an empty block list.
+// messages sent that way come back with an empty block list, or with only
+// the voice_note blocks captured from InputRichMessage.media.
 type RichMessage struct {
 	Blocks []json.RawMessage `json:"blocks"`
 	IsRTL  bool              `json:"is_rtl,omitempty"`
@@ -23,10 +24,13 @@ type RichMessage struct {
 	// Source the bot sent in InputRichMessage.html / .markdown (mock internal).
 	HTML     string `json:"-"`
 	Markdown string `json:"-"`
+
+	voices []richVoiceNote // captured InputRichMessage.media voice notes
+	files  *FileStore      // set on the debug chat's copy to draw voices
 }
 
 // SendRichMessage stores a rich message (Bot API 10.3) so the debug chat
-// can render its html or blocks. Media uploads are not captured.
+// can render its html or blocks. Only voice_note media is captured.
 func (h *Handlers) SendRichMessage(c *gin.Context, bot *botEntry) {
 	body, err := readBody(c)
 	if err != nil {
@@ -43,6 +47,7 @@ func (h *Handlers) SendRichMessage(c *gin.Context, bot *botEntry) {
 		HTML     string            `json:"html"`
 		Markdown string            `json:"markdown"`
 		IsRTL    bool              `json:"is_rtl"`
+		Media    json.RawMessage   `json:"media"`
 	}
 	// readBody returns form fields as strings and JSON bodies as decoded
 	// values; re-marshal so both shapes decode the same way.
@@ -66,6 +71,11 @@ func (h *Handlers) SendRichMessage(c *gin.Context, bot *botEntry) {
 		return
 	}
 
+	voices, ok := h.captureRichVoiceNotes(c, in.Media)
+	if !ok {
+		return
+	}
+
 	m := h.newBotMessage(bot, chatID)
 	m.ReplyMarkup = parseReplyMarkup(body["reply_markup"])
 	setMessageThread(&m, body)
@@ -73,7 +83,10 @@ func (h *Handlers) SendRichMessage(c *gin.Context, bot *botEntry) {
 	if blocks == nil {
 		blocks = []json.RawMessage{}
 	}
-	m.RichMessage = &RichMessage{Blocks: blocks, IsRTL: in.IsRTL, HTML: in.HTML, Markdown: in.Markdown}
+	for _, v := range voices {
+		blocks = append(blocks, v.block())
+	}
+	m.RichMessage = &RichMessage{Blocks: blocks, IsRTL: in.IsRTL, HTML: in.HTML, Markdown: in.Markdown, voices: voices}
 	bot.AppendMessage(m)
 	c.JSON(http.StatusOK, APIResponse{OK: true, Result: m})
 }
@@ -90,6 +103,12 @@ func renderRichMessage(rm *RichMessage, token string, chatID int64, name string)
 			return renderTextWithCommands(rm.HTML, token, chatID, name)
 		}
 		r := telegramHTMLRenderer{token: token, chatID: chatID, name: name, rich: true}
+		if len(rm.voices) > 0 {
+			r.voices = map[string]template.HTML{}
+			for _, v := range rm.voices {
+				r.voices["tg://audio?id="+v.id] = voiceControlHTML(rm.files, v.voice)
+			}
+		}
 		for _, n := range nodes {
 			r.render(n, htmlContext{})
 		}
@@ -176,6 +195,12 @@ func (r *telegramHTMLRenderer) renderRichElement(n *nethtml.Node, ctx htmlContex
 		}
 		return wrap("<details>", "</details>")
 	case richMediaTags[n.Data] != "":
+		if n.DataAtom == atom.Audio {
+			if control := r.voices[attrValue(n, "src")]; control != "" {
+				r.b.WriteString(string(control))
+				return true
+			}
+		}
 		if n.DataAtom == atom.Img && strings.HasPrefix(attrValue(n, "src"), "tg://emoji") {
 			r.b.WriteString(html.EscapeString(attrValue(n, "alt")))
 			return true

@@ -371,19 +371,12 @@ func (h *Handlers) sendMedia(c *gin.Context, bot *botEntry, kind string) {
 	// For file_id-only requests (cached), we keep the existing fake ID.
 	fileID, err := h.captureUploadedFile(c, kind)
 	if err != nil {
-		if errors.Is(err, errUploadTooLarge) || errors.Is(err, errFileStoreTooSmall) {
-			errResp(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large: "+err.Error())
-			return
-		}
-		errResp(c, http.StatusBadRequest, "Bad Request: "+err.Error())
+		uploadErrResp(c, err)
 		return
 	}
 	if fileID == "" && kind == "voice" {
-		// A voice row plays its stored upload, so only an id this mock
-		// minted for a voice upload it still holds can be reused.
 		ref := toString(body[kind])
-		if f, ok := h.Store.Files.Get(ref); !ok || f.Kind != kind {
-			errResp(c, http.StatusBadRequest, "Bad Request: wrong file identifier/HTTP URL specified")
+		if !h.knownVoice(c, ref) {
 			return
 		}
 		fileID = ref
@@ -433,6 +426,11 @@ var (
 // captureUploadedFile stores the named multipart file and returns its file_id.
 // It returns an empty ID when no file was uploaded, or an error if capture fails.
 func (h *Handlers) captureUploadedFile(c *gin.Context, fieldName string) (string, error) {
+	return h.captureUploadAs(c, fieldName, fieldName)
+}
+
+// captureUploadAs is captureUploadedFile for a file part stored as kind.
+func (h *Handlers) captureUploadAs(c *gin.Context, fieldName, kind string) (string, error) {
 	ct := c.GetHeader("Content-Type")
 	if !strings.HasPrefix(ct, "multipart/form-data") {
 		return "", nil
@@ -464,7 +462,7 @@ func (h *Handlers) captureUploadedFile(c *gin.Context, fieldName string) (string
 		return "", errFileStoreTooSmall
 	}
 	ctype := fileHdr.Header.Get("Content-Type")
-	return h.Store.Files.Put(fieldName, ctype, fileHdr.Filename, data), nil
+	return h.Store.Files.Put(kind, ctype, fileHdr.Filename, data), nil
 }
 
 func (h *Handlers) SendPhoto(c *gin.Context, b *botEntry)     { h.sendMedia(c, b, "photo") }

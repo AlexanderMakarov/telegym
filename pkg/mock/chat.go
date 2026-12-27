@@ -178,13 +178,13 @@ type msgVM struct {
 	Stamp         string
 	ButtonRows    [][]btnVM // preserves the bot's 2D inline-keyboard layout
 	MediaTag      string
-	StickerEmoji  string // empty if bot did not supply an emoji
-	StickerFileID string // short prefix shown when emoji is missing (debugging aid)
-	TopicLabel    string // topic name shown in the "All" view of a chat with topics
-	TopicCreated  string // non-empty for a forum_topic_created service row
-	TopicHref     string // chat page filtered to the created topic
-	PhotoURL      string // /debug/files/<id> when the photo's bytes were uploaded to the mock
-	VoiceURL      string // /debug/files/<id> while the mock holds the voice upload
+	StickerEmoji  string        // empty if bot did not supply an emoji
+	StickerFileID string        // short prefix shown when emoji is missing (debugging aid)
+	TopicLabel    string        // topic name shown in the "All" view of a chat with topics
+	TopicCreated  string        // non-empty for a forum_topic_created service row
+	TopicHref     string        // chat page filtered to the created topic
+	PhotoURL      string        // /debug/files/<id> when the photo's bytes were uploaded to the mock
+	VoiceControl  template.HTML // voice control while the mock holds the voice upload
 }
 
 type btnVM struct {
@@ -255,6 +255,13 @@ func (h *chatHandlers) messages(c *gin.Context) {
 			topicNames[t.MessageThreadID] = t.Name
 		}
 	}
+	for i, m := range botMsgs {
+		if rm := m.RichMessage; rm != nil && len(rm.voices) > 0 {
+			shown := *rm
+			shown.files = h.store.Files
+			botMsgs[i].RichMessage = &shown
+		}
+	}
 	items := mergeChatLog(botMsgs, userInputs, token, chatID, name, topicNames)
 	h.attachMediaURLs(items, botMsgs)
 	emptyHint := renderTextWithCommands(
@@ -315,16 +322,13 @@ func inheritMessageThreads(msgs []Message) {
 // file_id or URL keep the "photo" tag; a released voice keeps the "voice" tag.
 func (h *chatHandlers) attachMediaURLs(items []msgVM, botMsgs []Message) {
 	urls := map[int]string{}
-	voices := map[int]string{}
+	voices := map[int]template.HTML{}
 	for _, m := range botMsgs {
 		if m.Voice != nil {
 			if _, seen := voices[m.MessageID]; seen {
 				continue
 			}
-			voices[m.MessageID] = ""
-			if _, ok := h.store.Files.Get(m.Voice.FileID); ok {
-				voices[m.MessageID] = "/debug/files/" + url.PathEscape(m.Voice.FileID)
-			}
+			voices[m.MessageID] = voiceControlHTML(h.store.Files, *m.Voice)
 			continue
 		}
 		if len(m.Photo) == 0 {
@@ -343,7 +347,7 @@ func (h *chatHandlers) attachMediaURLs(items []msgVM, botMsgs []Message) {
 	for i := range items {
 		if items[i].Side == "bot" {
 			items[i].PhotoURL = urls[items[i].MessageID]
-			items[i].VoiceURL = voices[items[i].MessageID]
+			items[i].VoiceControl = voices[items[i].MessageID]
 		}
 	}
 }

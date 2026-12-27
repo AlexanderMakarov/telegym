@@ -40,7 +40,8 @@ type telegramHTMLRenderer struct {
 	token  string
 	chatID int64
 	name   string
-	rich   bool // sendRichMessage html: block tags allowed, newlines are whitespace
+	rich   bool                     // sendRichMessage html: block tags allowed, newlines are whitespace
+	voices map[string]template.HTML // tg://audio?id=<id> -> voice control
 }
 
 // telegramHTMLTags maps each supported tag to the tag the debug chat emits.

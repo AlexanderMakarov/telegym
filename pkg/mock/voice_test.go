@@ -79,7 +79,7 @@ func voiceChatHTML(t *testing.T, srv *Server) string {
 	return rec.Body.String()
 }
 
-var audioSrcRe = regexp.MustCompile(`<audio controls[^>]* src="(/debug/files/[^"]+)"`)
+var audioSrcRe = regexp.MustCompile(`<audio hidden[^>]* src="(/debug/files/[^"]+)"`)
 
 func TestSendVoiceUploadReturnsVoice(t *testing.T) {
 	srv := New(Config{Quiet: true})
@@ -145,7 +145,7 @@ func TestDebugChatPlaysUploadedVoice(t *testing.T) {
 	html := voiceChatHTML(t, srv)
 	src := audioSrcRe.FindStringSubmatch(html)
 	if src == nil || src[1] != "/debug/files/"+id {
-		t.Fatalf("want an <audio controls> player for %s:\n%s", id, html)
+		t.Fatalf("want a voice control audio for %s:\n%s", id, html)
 	}
 	if !strings.Contains(html, "<b>card</b>") || !strings.Contains(html, `<blockquote class="expandable">credit</blockquote>`) {
 		t.Fatalf("caption was not rendered as HTML:\n%s", html)
