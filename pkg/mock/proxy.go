@@ -211,6 +211,8 @@ func (h *Handlers) DebugServeFile(c *gin.Context) {
 	ct, disposition := "application/octet-stream", "attachment"
 	if sniffed := http.DetectContentType(f.Bytes); strings.HasPrefix(sniffed, "image/") {
 		ct, disposition = sniffed, "inline"
+	} else if audio := voiceType(f); audio != "" {
+		ct = audio
 	} else if isPassiveMediaType(f.ContentType) {
 		ct = f.ContentType
 	}
@@ -223,8 +225,30 @@ func (h *Handlers) DebugServeFile(c *gin.Context) {
 	}
 	c.Header("Content-Disposition", disposition)
 	c.Header("X-Mock-Kind", f.Kind)
+	if f.Kind == "voice" {
+		// Browser audio players fetch media in byte ranges.
+		http.ServeContent(c.Writer, c.Request, "", f.StoredAt, bytes.NewReader(f.Bytes))
+		return
+	}
 	c.Status(http.StatusOK)
 	_, _ = c.Writer.Write(f.Bytes)
+}
+
+// voiceType sniffs the audio type of a voice upload, which clients often
+// send as application/octet-stream. It returns "" for anything else.
+func voiceType(f *storedFile) string {
+	if f.Kind != "voice" {
+		return ""
+	}
+	switch sniffed := http.DetectContentType(f.Bytes); {
+	case sniffed == "application/ogg":
+		return "audio/ogg"
+	case sniffed == "video/mp4":
+		return "audio/mp4"
+	case strings.HasPrefix(sniffed, "audio/"):
+		return sniffed
+	}
+	return ""
 }
 
 // isPassiveMediaType reports whether a declared upload type is audio or

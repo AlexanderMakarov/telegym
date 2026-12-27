@@ -1,6 +1,7 @@
 package mock
 
 import (
+	"crypto/rand"
 	"fmt"
 	"slices"
 	"sync"
@@ -20,11 +21,12 @@ type FileStore struct {
 	totalSize int64
 	maxBytes  int64 // immutable after server initialization
 	idSeed    atomic.Int64
+	run       string // immutable; keeps voice file_ids unique across mock runs
 }
 
 type storedFile struct {
 	ID          string
-	Kind        string // "photo" | "video" | "animation" | "sticker"
+	Kind        string // "photo" | "voice" | "video" | "animation" | "sticker"
 	ContentType string
 	Filename    string
 	Bytes       []byte
@@ -37,6 +39,7 @@ func NewFileStore() *FileStore {
 	return &FileStore{
 		files:    map[string]*storedFile{},
 		maxBytes: defaultMaxFileBytes,
+		run:      rand.Text(),
 	}
 }
 
@@ -44,6 +47,11 @@ func NewFileStore() *FileStore {
 // oldest entries until total size fits under maxBytes.
 func (s *FileStore) Put(kind, contentType, filename string, b []byte) string {
 	id := fmt.Sprintf("MOCK_%s_%d", kind, s.idSeed.Add(1))
+	if kind == "voice" {
+		// A bot that persisted a voice file_id from an earlier run must
+		// not match an unrelated upload of this run.
+		id += "_" + s.run
+	}
 	f := &storedFile{
 		ID:          id,
 		Kind:        kind,

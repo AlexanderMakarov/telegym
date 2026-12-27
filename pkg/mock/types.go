@@ -59,6 +59,7 @@ type Message struct {
 	ParseMode string `json:"-"`
 
 	Photo     []PhotoSize `json:"photo,omitempty"`
+	Voice     *Voice      `json:"voice,omitempty"`
 	Video     *Video      `json:"video,omitempty"`
 	Animation *Animation  `json:"animation,omitempty"`
 	Sticker   *Sticker    `json:"sticker,omitempty"`
@@ -149,6 +150,12 @@ type PhotoSize struct {
 	Width        int    `json:"width"`
 	Height       int    `json:"height"`
 	FileSize     int    `json:"file_size,omitempty"`
+}
+
+type Voice struct {
+	FileID       string `json:"file_id"`
+	FileUniqueID string `json:"file_unique_id"`
+	Duration     int    `json:"duration"`
 }
 
 type Video struct {

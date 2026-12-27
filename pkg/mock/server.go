@@ -256,6 +256,7 @@ func (s *Server) registerBotAPI(g *gin.RouterGroup) {
 	g.POST("/sendMessage", s.withBot(s.handlers.SendMessage))
 	g.POST("/sendRichMessage", s.withBot(s.handlers.SendRichMessage))
 	g.POST("/sendPhoto", s.withBot(s.handlers.SendPhoto))
+	g.POST("/sendVoice", s.withBot(s.handlers.SendVoice))
 	g.POST("/sendVideo", s.withBot(s.handlers.SendVideo))
 	g.POST("/sendAnimation", s.withBot(s.handlers.SendAnimation))
 	g.POST("/sendSticker", s.withBot(s.handlers.SendSticker))

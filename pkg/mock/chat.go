@@ -184,6 +184,7 @@ type msgVM struct {
 	TopicCreated  string // non-empty for a forum_topic_created service row
 	TopicHref     string // chat page filtered to the created topic
 	PhotoURL      string // /debug/files/<id> when the photo's bytes were uploaded to the mock
+	VoiceURL      string // /debug/files/<id> while the mock holds the voice upload
 }
 
 type btnVM struct {
@@ -255,7 +256,7 @@ func (h *chatHandlers) messages(c *gin.Context) {
 		}
 	}
 	items := mergeChatLog(botMsgs, userInputs, token, chatID, name, topicNames)
-	h.attachPhotoURLs(items, botMsgs)
+	h.attachMediaURLs(items, botMsgs)
 	emptyHint := renderTextWithCommands(
 		"empty chat - start with /start (or any /command in text)",
 		token, chatID, name,
@@ -309,11 +310,23 @@ func inheritMessageThreads(msgs []Message) {
 	}
 }
 
-// attachPhotoURLs shows sendPhoto images whose bytes the mock captured from
-// a multipart upload. Photos sent by file_id or URL keep the "photo" tag.
-func (h *chatHandlers) attachPhotoURLs(items []msgVM, botMsgs []Message) {
+// attachMediaURLs shows sendPhoto images and sendVoice players whose bytes
+// the mock captured from a multipart upload. Photos sent by an unknown
+// file_id or URL keep the "photo" tag; a released voice keeps the "voice" tag.
+func (h *chatHandlers) attachMediaURLs(items []msgVM, botMsgs []Message) {
 	urls := map[int]string{}
+	voices := map[int]string{}
 	for _, m := range botMsgs {
+		if m.Voice != nil {
+			if _, seen := voices[m.MessageID]; seen {
+				continue
+			}
+			voices[m.MessageID] = ""
+			if _, ok := h.store.Files.Get(m.Voice.FileID); ok {
+				voices[m.MessageID] = "/debug/files/" + url.PathEscape(m.Voice.FileID)
+			}
+			continue
+		}
 		if len(m.Photo) == 0 {
 			continue
 		}
@@ -330,6 +343,7 @@ func (h *chatHandlers) attachPhotoURLs(items []msgVM, botMsgs []Message) {
 	for i := range items {
 		if items[i].Side == "bot" {
 			items[i].PhotoURL = urls[items[i].MessageID]
+			items[i].VoiceURL = voices[items[i].MessageID]
 		}
 	}
 }
@@ -667,6 +681,8 @@ func mediaTag(m Message) string {
 	switch {
 	case m.Photo != nil:
 		return "photo"
+	case m.Voice != nil:
+		return "voice"
 	case m.Video != nil:
 		return "video"
 	case m.Animation != nil:

@@ -378,6 +378,16 @@ func (h *Handlers) sendMedia(c *gin.Context, bot *botEntry, kind string) {
 		errResp(c, http.StatusBadRequest, "Bad Request: "+err.Error())
 		return
 	}
+	if fileID == "" && kind == "voice" {
+		// A voice row plays its stored upload, so only an id this mock
+		// minted for a voice upload it still holds can be reused.
+		ref := toString(body[kind])
+		if f, ok := h.Store.Files.Get(ref); !ok || f.Kind != kind {
+			errResp(c, http.StatusBadRequest, "Bad Request: wrong file identifier/HTTP URL specified")
+			return
+		}
+		fileID = ref
+	}
 	if fileID == "" {
 		// Fall back to whatever was passed in the body as file reference,
 		// or a fresh fake ID if nothing was provided.
@@ -392,6 +402,8 @@ func (h *Handlers) sendMedia(c *gin.Context, bot *botEntry, kind string) {
 	switch kind {
 	case "photo":
 		m.Photo = []PhotoSize{{FileID: fileID, FileUniqueID: uniqueID, Width: 1, Height: 1}}
+	case "voice":
+		m.Voice = &Voice{FileID: fileID, FileUniqueID: uniqueID, Duration: toInt(body["duration"])}
 	case "video":
 		m.Video = &Video{FileID: fileID, FileUniqueID: uniqueID, Width: 1, Height: 1, Duration: 1}
 	case "animation":
@@ -456,6 +468,7 @@ func (h *Handlers) captureUploadedFile(c *gin.Context, fieldName string) (string
 }
 
 func (h *Handlers) SendPhoto(c *gin.Context, b *botEntry)     { h.sendMedia(c, b, "photo") }
+func (h *Handlers) SendVoice(c *gin.Context, b *botEntry)     { h.sendMedia(c, b, "voice") }
 func (h *Handlers) SendVideo(c *gin.Context, b *botEntry)     { h.sendMedia(c, b, "video") }
 func (h *Handlers) SendAnimation(c *gin.Context, b *botEntry) { h.sendMedia(c, b, "animation") }
 func (h *Handlers) SendSticker(c *gin.Context, b *botEntry)   { h.sendMedia(c, b, "sticker") }
