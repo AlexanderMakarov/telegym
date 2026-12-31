@@ -39,6 +39,7 @@ type telegramHTMLRenderer struct {
 	b      strings.Builder
 	token  string
 	chatID int64
+	msgID  int
 	name   string
 	rich   bool                     // sendRichMessage html: block tags allowed, newlines are whitespace
 	voices map[string]template.HTML // tg://audio?id=<id> -> voice control

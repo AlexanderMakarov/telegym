@@ -2,6 +2,7 @@ package mock
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
 	"html/template"
 	"net/http"
@@ -29,6 +30,53 @@ type RichMessage struct {
 	files  *FileStore      // set on the debug chat's copy to draw voices
 }
 
+// parseRichMessage decodes and validates a rich_message parameter from either
+// a JSON body or a multipart/form JSON string, capturing any voice_note media.
+// On validation or media error it writes an HTTP error response and returns (nil, false).
+func (h *Handlers) parseRichMessage(c *gin.Context, raw any) (*RichMessage, bool) {
+	var in struct {
+		Blocks   []json.RawMessage `json:"blocks"`
+		HTML     string            `json:"html"`
+		Markdown string            `json:"markdown"`
+		IsRTL    bool              `json:"is_rtl"`
+		Media    json.RawMessage   `json:"media"`
+	}
+	// readBody returns form fields as strings and JSON bodies as decoded
+	// values; re-marshal so both shapes decode the same way.
+	if str, ok := raw.(string); ok {
+		raw = json.RawMessage(str)
+	}
+	enc, _ := json.Marshal(raw)
+	if raw == nil || json.Unmarshal(enc, &in) != nil {
+		errResp(c, http.StatusBadRequest, "Bad Request: rich_message is required")
+		return nil, false
+	}
+	set := 0
+	for _, used := range []bool{len(in.Blocks) > 0, in.HTML != "", in.Markdown != ""} {
+		if used {
+			set++
+		}
+	}
+	if set != 1 {
+		errResp(c, http.StatusBadRequest, "Bad Request: exactly one of rich_message.html, rich_message.markdown or rich_message.blocks must be specified")
+		return nil, false
+	}
+
+	voices, ok := h.captureRichVoiceNotes(c, in.Media)
+	if !ok {
+		return nil, false
+	}
+
+	blocks := in.Blocks
+	if blocks == nil {
+		blocks = []json.RawMessage{}
+	}
+	for _, v := range voices {
+		blocks = append(blocks, v.block())
+	}
+	return &RichMessage{Blocks: blocks, IsRTL: in.IsRTL, HTML: in.HTML, Markdown: in.Markdown, voices: voices}, true
+}
+
 // SendRichMessage stores a rich message (Bot API 10.3) so the debug chat
 // can render its html or blocks. Only voice_note media is captured.
 func (h *Handlers) SendRichMessage(c *gin.Context, bot *botEntry) {
@@ -42,36 +90,7 @@ func (h *Handlers) SendRichMessage(c *gin.Context, bot *botEntry) {
 		errResp(c, http.StatusBadRequest, "Bad Request: chat_id is required")
 		return
 	}
-	var in struct {
-		Blocks   []json.RawMessage `json:"blocks"`
-		HTML     string            `json:"html"`
-		Markdown string            `json:"markdown"`
-		IsRTL    bool              `json:"is_rtl"`
-		Media    json.RawMessage   `json:"media"`
-	}
-	// readBody returns form fields as strings and JSON bodies as decoded
-	// values; re-marshal so both shapes decode the same way.
-	raw := body["rich_message"]
-	if str, ok := raw.(string); ok {
-		raw = json.RawMessage(str)
-	}
-	enc, _ := json.Marshal(raw)
-	if raw == nil || json.Unmarshal(enc, &in) != nil {
-		errResp(c, http.StatusBadRequest, "Bad Request: rich_message is required")
-		return
-	}
-	set := 0
-	for _, used := range []bool{len(in.Blocks) > 0, in.HTML != "", in.Markdown != ""} {
-		if used {
-			set++
-		}
-	}
-	if set != 1 {
-		errResp(c, http.StatusBadRequest, "Bad Request: exactly one of rich_message.html, rich_message.markdown or rich_message.blocks must be specified")
-		return
-	}
-
-	voices, ok := h.captureRichVoiceNotes(c, in.Media)
+	rm, ok := h.parseRichMessage(c, body["rich_message"])
 	if !ok {
 		return
 	}
@@ -79,21 +98,45 @@ func (h *Handlers) SendRichMessage(c *gin.Context, bot *botEntry) {
 	m := h.newBotMessage(bot, chatID)
 	m.ReplyMarkup = parseReplyMarkup(body["reply_markup"])
 	setMessageThread(&m, body)
-	blocks := in.Blocks
-	if blocks == nil {
-		blocks = []json.RawMessage{}
-	}
-	for _, v := range voices {
-		blocks = append(blocks, v.block())
-	}
-	m.RichMessage = &RichMessage{Blocks: blocks, IsRTL: in.IsRTL, HTML: in.HTML, Markdown: in.Markdown, voices: voices}
+	m.RichMessage = rm
 	bot.AppendMessage(m)
 	c.JSON(http.StatusOK, APIResponse{OK: true, Result: m})
 }
 
+type richRenderCtx struct {
+	token  string
+	chatID int64
+	msgID  int
+	name   string
+}
+
+func renderRichButton(ctx richRenderCtx, callbackData, style, innerHTML string) string {
+	class := "rich-button"
+	switch style {
+	case "link", "primary", "success", "danger":
+		class += " rich-button-" + style
+	}
+	if callbackData == "" {
+		return `<span class="` + class + `">` + innerHTML + `</span>`
+	}
+	vals, _ := json.Marshal(struct {
+		Data      string `json:"data"`
+		MessageID int    `json:"message_id"`
+		Name      string `json:"name"`
+	}{
+		Data:      callbackData,
+		MessageID: ctx.msgID,
+		Name:      ctx.name,
+	})
+	return fmt.Sprintf(
+		`<button type="button" class="%s" hx-post="/debug/chat/%s/%d/click" hx-vals="%s" hx-swap="none">%s</button>`,
+		class, html.EscapeString(ctx.token), ctx.chatID, html.EscapeString(string(vals)), innerHTML,
+	)
+}
+
 // renderRichMessage renders a rich message body for the debug chat.
 // Markdown is shown as plain text: the mock has no Markdown parser.
-func renderRichMessage(rm *RichMessage, token string, chatID int64, name string) template.HTML {
+func renderRichMessage(rm *RichMessage, token string, chatID int64, msgID int, name string) template.HTML {
 	switch {
 	case rm.HTML != "":
 		nodes, err := nethtml.ParseFragment(strings.NewReader(rm.HTML), &nethtml.Node{
@@ -102,7 +145,7 @@ func renderRichMessage(rm *RichMessage, token string, chatID int64, name string)
 		if err != nil {
 			return renderTextWithCommands(rm.HTML, token, chatID, name)
 		}
-		r := telegramHTMLRenderer{token: token, chatID: chatID, name: name, rich: true}
+		r := telegramHTMLRenderer{token: token, chatID: chatID, msgID: msgID, name: name, rich: true}
 		if len(rm.voices) > 0 {
 			r.voices = map[string]template.HTML{}
 			for _, v := range rm.voices {
@@ -116,12 +159,13 @@ func renderRichMessage(rm *RichMessage, token string, chatID int64, name string)
 	case rm.Markdown != "":
 		return renderTextWithCommands(rm.Markdown, token, chatID, name)
 	}
+	ctx := richRenderCtx{token: token, chatID: chatID, msgID: msgID, name: name}
 	var b strings.Builder
 	b.WriteString(`<div class="rich">`)
 	for _, raw := range rm.Blocks {
 		var block map[string]any
 		if json.Unmarshal(raw, &block) == nil {
-			writeRichBlock(&b, block)
+			writeRichBlock(&b, block, ctx)
 		}
 	}
 	b.WriteString(`</div>`)
@@ -214,7 +258,21 @@ func (r *telegramHTMLRenderer) renderRichElement(n *nethtml.Node, ctx htmlContex
 		ctx.literal, ctx.pre = true, true
 		return wrap("<pre>", "</pre>")
 	case n.Data == "tg-button":
-		return wrap(`<span class="rich-button">`, "</span>")
+		sub := telegramHTMLRenderer{
+			token: r.token, chatID: r.chatID, msgID: r.msgID, name: r.name,
+			rich: r.rich, voices: r.voices,
+		}
+		ctx.literal = true
+		sub.renderChildren(n, ctx)
+		cbData := ""
+		if attrValue(n, "type") == "callback_data" {
+			cbData = attrValue(n, "data")
+		}
+		r.b.WriteString(renderRichButton(
+			richRenderCtx{token: r.token, chatID: r.chatID, msgID: r.msgID, name: r.name},
+			cbData, attrValue(n, "style"), sub.b.String(),
+		))
+		return true
 	case n.Data == "tg-button-row":
 		return wrap(`<div class="rich-button-row">`, "</div>")
 	case n.DataAtom == atom.A && strings.HasPrefix(attrValue(n, "href"), "#"):
@@ -274,13 +332,13 @@ func isUint(s string) bool {
 
 // writeRichBlock renders one RichBlock / InputRichBlock. Media and other
 // block types the debug chat cannot show become a placeholder tag.
-func writeRichBlock(b *strings.Builder, block map[string]any) {
-	text := func(key string) string { return richTextHTML(block[key]) }
+func writeRichBlock(b *strings.Builder, block map[string]any, ctx richRenderCtx) {
+	text := func(key string) string { return richTextHTML(block[key], ctx, false) }
 	blocks := func(key string) {
 		items, _ := block[key].([]any)
 		for _, item := range items {
 			if child, ok := item.(map[string]any); ok {
-				writeRichBlock(b, child)
+				writeRichBlock(b, child, ctx)
 			}
 		}
 	}
@@ -291,9 +349,9 @@ func writeRichBlock(b *strings.Builder, block map[string]any) {
 	}
 	caption := func() {
 		if c, ok := block["caption"].(map[string]any); ok {
-			b.WriteString("<figcaption>" + richTextHTML(c["text"]))
+			b.WriteString("<figcaption>" + richTextHTML(c["text"], ctx, false))
 			if c["credit"] != nil {
-				b.WriteString("<cite>" + richTextHTML(c["credit"]) + "</cite>")
+				b.WriteString("<cite>" + richTextHTML(c["credit"], ctx, false) + "</cite>")
 			}
 			b.WriteString("</figcaption>")
 		}
@@ -301,7 +359,7 @@ func writeRichBlock(b *strings.Builder, block map[string]any) {
 	typ := toString(block["type"])
 	switch typ {
 	case "paragraph":
-		b.WriteString("<p>" + text("text") + "</p>")
+		b.WriteString("<p>" + richTextHTML(block["text"], ctx, true) + "</p>")
 	case "heading":
 		size := min(max(toInt(block["size"]), 1), 6)
 		tag := "h" + strconv.Itoa(size)
@@ -333,7 +391,7 @@ func writeRichBlock(b *strings.Builder, block map[string]any) {
 			children, _ := li["blocks"].([]any)
 			for _, child := range children {
 				if cb, ok := child.(map[string]any); ok {
-					writeRichBlock(b, cb)
+					writeRichBlock(b, cb, ctx)
 				}
 			}
 			b.WriteString("</li>")
@@ -373,7 +431,7 @@ func writeRichBlock(b *strings.Builder, block map[string]any) {
 				b.WriteString("<" + tag + richCellAttrs(
 					strconv.Itoa(toInt(cell["colspan"])), strconv.Itoa(toInt(cell["rowspan"])),
 					toString(cell["align"]), toString(cell["valign"]),
-				) + ">" + richTextHTML(cell["text"]) + "</" + tag + ">")
+				) + ">" + richTextHTML(cell["text"], ctx, false) + "</" + tag + ">")
 			}
 			b.WriteString("</tr>")
 		}
@@ -405,19 +463,23 @@ var richTextTags = map[string]string{
 }
 
 // richTextHTML renders a RichText: a string, an array, or a typed object.
-func richTextHTML(v any) string {
+func richTextHTML(v any, ctx richRenderCtx, preserveNewlines bool) string {
 	switch t := v.(type) {
 	case string:
-		return html.EscapeString(t)
+		s := html.EscapeString(t)
+		if preserveNewlines {
+			s = strings.ReplaceAll(s, "\n", "<br>")
+		}
+		return s
 	case []any:
 		var b strings.Builder
 		for _, part := range t {
-			b.WriteString(richTextHTML(part))
+			b.WriteString(richTextHTML(part, ctx, preserveNewlines))
 		}
 		return b.String()
 	case map[string]any:
 		typ := toString(t["type"])
-		inner := richTextHTML(t["text"])
+		inner := richTextHTML(t["text"], ctx, preserveNewlines)
 		if tag := richTextTags[typ]; tag != "" {
 			return "<" + tag + ">" + inner + "</" + tag + ">"
 		}
@@ -436,7 +498,7 @@ func richTextHTML(v any) string {
 			return "<code>" + html.EscapeString(toString(t["expression"])) + "</code>"
 		case "button":
 			if btn, ok := t["button"].(map[string]any); ok {
-				return `<span class="rich-button">` + richTextHTML(btn["text"]) + "</span>"
+				return renderRichButton(ctx, toString(btn["callback_data"]), toString(btn["style"]), richTextHTML(btn["text"], ctx, preserveNewlines))
 			}
 		}
 		return inner

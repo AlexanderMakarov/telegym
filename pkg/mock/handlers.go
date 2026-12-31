@@ -96,6 +96,16 @@ func toString(v any) string {
 	return ""
 }
 
+func toBool(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case string:
+		return strings.EqualFold(x, "true") || x == "1"
+	}
+	return false
+}
+
 func parseReplyMarkup(v any) *ReplyMarkup {
 	if v == nil {
 		return nil
@@ -229,6 +239,14 @@ func (h *Handlers) EditMessageText(c *gin.Context, bot *botEntry) {
 		errResp(c, 400, "Bad Request: "+err.Error())
 		return
 	}
+	var rm *RichMessage
+	if body["rich_message"] != nil {
+		var ok bool
+		rm, ok = h.parseRichMessage(c, body["rich_message"])
+		if !ok {
+			return
+		}
+	}
 	chatID := toInt64(body["chat_id"])
 	m := Message{
 		MessageID:   toInt(body["message_id"]),
@@ -239,6 +257,7 @@ func (h *Handlers) EditMessageText(c *gin.Context, bot *botEntry) {
 		Entities:    parseEntities(body["entities"]),
 		ReplyMarkup: parseReplyMarkup(body["reply_markup"]),
 		ParseMode:   toString(body["parse_mode"]),
+		RichMessage: rm,
 	}
 	bot.AppendMessage(m)
 	c.JSON(http.StatusOK, APIResponse{OK: true, Result: m})
@@ -334,7 +353,7 @@ func (h *Handlers) AnswerCallbackQuery(c *gin.Context, bot *botEntry) {
 		text := toString(body["text"])
 		if text != "" {
 			cbID := toString(body["callback_query_id"])
-			showAlert, _ := body["show_alert"].(bool)
+			showAlert := toBool(body["show_alert"])
 			if chatID := bot.LookupCallbackChat(cbID); chatID != 0 {
 				bot.PushToast(chatID, Toast{
 					Text:      text,

@@ -665,7 +665,7 @@ func linkifyCommands(escaped, token string, chatID int64, name string) string {
 // Telegram HTML when the bot sent parse_mode=HTML, plain text otherwise.
 func renderMessageText(m Message, token string, chatID int64, name string) template.HTML {
 	if m.RichMessage != nil {
-		return renderRichMessage(m.RichMessage, token, chatID, name)
+		return renderRichMessage(m.RichMessage, token, chatID, m.MessageID, name)
 	}
 	text := pickText(m)
 	if text != "" && strings.EqualFold(m.ParseMode, "HTML") {
