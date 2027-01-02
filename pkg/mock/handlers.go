@@ -276,7 +276,19 @@ func (h *Handlers) EditMessageReplyMarkup(c *gin.Context, bot *botEntry) {
 		Chat:        Chat{ID: toInt64(body["chat_id"]), Type: "private"},
 		ReplyMarkup: parseReplyMarkup(body["reply_markup"]),
 	}
-	bot.AppendMessage(m)
+	// Only the keyboard changes: carry over the content of the newest stored
+	// version (Messages is newest first).
+	for _, prev := range bot.Messages(m.Chat.ID, bot.maxMessages) {
+		if prev.MessageID == m.MessageID {
+			prev.ReplyMarkup = m.ReplyMarkup
+			prev.isNew = false
+			m = prev
+			break
+		}
+	}
+	// Stored without AppendMessage: the proxy relays every message that has
+	// text as a new one, which would repeat it in the real chat.
+	bot.storeMessage(m)
 	c.JSON(http.StatusOK, APIResponse{OK: true, Result: m})
 }
 
